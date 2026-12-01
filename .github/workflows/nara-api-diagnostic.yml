@@ -53,14 +53,31 @@ jobs:
           def traced(self, method, url, *args, **kwargs):
               try:
                   r=original(self,method,url,*args,**kwargs)
-                  print('Opening',method,'HTTP',r.status_code)
+                  print('HTTP', method, __import__('urllib.parse', fromlist=['urlsplit']).urlsplit(url).path, r.status_code)
                   return r
               except requests.RequestException as e:
                   print('Opening',method,type(e).__name__)
                   raise
           requests.sessions.Session.request=traced
+          from core.collector import NaraCollector
+          collector = NaraCollector(service_key=key, enrich_budgets=False)
+          print('Read-only collection count:',len(collector.fetch_all(days_back=2)))
           try:
               print('Opening discovery count:',len(opening.recent_public_keys()))
           except Exception as e:
               print('Opening discovery failed:',type(e).__name__)
+          import sqlite3
+          from concurrent.futures import ThreadPoolExecutor
+          with sqlite3.connect('file:nara_notices.db?mode=ro', uri=True) as db:
+              db.row_factory=sqlite3.Row
+              watches=[dict(row) for row in db.execute('SELECT bid_no,bid_seq FROM opening_watch WHERE notified=0 AND suppressed=0 ORDER BY next_check LIMIT 8')]
+          def inspect(watch):
+              try:
+                  result=opening.check_result(watch)
+                  print('Exact',watch['bid_no'],watch['bid_seq'],'public' if result else 'pending')
+              except Exception as exc:
+                  status=getattr(getattr(exc,'response',None),'status_code',None)
+                  print('Exact failed',watch['bid_no'],type(exc).__name__,'status',status)
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              list(pool.map(inspect,watches))
           PY
