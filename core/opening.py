@@ -8,7 +8,7 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urlencode, quote
+from urllib.parse import urlencode, quote, urlsplit
 from pathlib import Path
 
 import requests
@@ -20,6 +20,28 @@ UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/130.0.
 CATEGORIES = {'물품': '조070001', '일반용역': '조070002', '기술용역': '조070003',
               '용역': '조070003', '공사': '조070004', '기타': '조070005'}
 STATUSES = {'개찰완료': '입160004', '유찰': '입160005', '재입찰': '입160006'}
+
+
+class OpeningRequestError(RuntimeError):
+    """Safe stage/status diagnostics, without response bodies or URL queries."""
+
+
+def read_g2b(session, method, url, **kwargs):
+    """Retry only idempotent public reads, never notification POSTs."""
+    for attempt in range(3):
+        try:
+            response = getattr(session, method.lower())(url, **kwargs)
+            response.raise_for_status()
+            return response
+        except requests.RequestException as exc:
+            status = getattr(getattr(exc, 'response', None), 'status_code', None)
+            transient = status in (429, 500, 502, 503, 504) or isinstance(
+                exc, (requests.ConnectionError, requests.Timeout))
+            if not transient or attempt == 2:
+                raise OpeningRequestError(
+                    f'{method.upper()} {urlsplit(url).path}: HTTP {status or "unavailable"}; '
+                    f'{type(exc).__name__}; attempts={attempt + 1}') from None
+            time.sleep(0.25 * (attempt + 1))
 
 
 def seq(value):
@@ -61,7 +83,7 @@ def actual_result_time(session, row):
                             'bsneClsfCd':'%EC%97%85130028','scrnNo':'02128'})})
     params={k:str(row[k]) for k in ('bidPbancNo','bidPbancOrd','bidClsfNo','bidPrgrsOrd','prcmBsneSeCd','bidPgstCd')}
     params.update(bzmnRegNo='',reOpenPbancYN='',currentPage='1',recordCountPerPage='1')
-    response=session.post(BASE+'/pb/pbo/pboc/OnbsRslt/'+operation+'.do',
+    response=read_g2b(session, 'post', BASE+'/pb/pbo/pboc/OnbsRslt/'+operation+'.do',
                           json={'dlSrchOnbsRsltBidInM':params},timeout=(2,4))
     response.raise_for_status()
     data=response.json()
@@ -86,11 +108,16 @@ def actual_result_time(session, row):
     return None
 
 
-def check_result(watch):
+def check_result(watch, cookies=None):
     """One exact-number query, bounded to 100 classifications; fail closed."""
     with requests.Session() as session:
         session.headers.update({'User-Agent': UA})
-        session.get(BASE + '/', timeout=(2, 4)).raise_for_status()
+        if cookies is None:
+            read_g2b(session, 'get', BASE + '/', timeout=(2, 4))
+        else:
+            # Independent sessions per worker, bootstrapped from one successful
+            # home request. Do not share a mutable Session across threads.
+            session.cookies.update(cookies)
         session.headers.update({
             'Menu-Info': json.dumps({'menuNo': '01522', 'menuCangVal': 'PBOC006_01',
                                     'bsneClsfCd': '%EC%97%85130028', 'scrnNo': '02117'}),
@@ -102,7 +129,7 @@ def check_result(watch):
                       prcmBsneSeCd='', frcpYn='Y', rsrvYn='Y', laseYn='Y',
                       chkBsneAllYn='Y', firstIndex='1', lastIndex='100', inqEnd='N',
                       stepBarYn='Y', pbancKndCd='', currentPage='1', recordCountPerPage='100')
-        response = session.post(BASE + LIST_PATH,
+        response = read_g2b(session, 'post', BASE + LIST_PATH,
                                 json={'dlSrchOnbsRsltClsfListInM': params}, timeout=(2, 5))
         response.raise_for_status()
         data = response.json()
@@ -115,7 +142,7 @@ def check_result(watch):
                 continue
             url = result_link(row)
             # Validate actual G2B route and accepted identity, not an HTTP-200 error page.
-            landing = session.get(url, timeout=(2, 4))
+            landing = read_g2b(session, 'get', url, timeout=(2, 4))
             landing.raise_for_status()
             if not re.search(r'"menuCangVal"\s*:\s*"PBOC007_01"', landing.text):
                 raise ValueError('Opening direct route not accepted')
@@ -164,7 +191,7 @@ def init_watch(storage):
         db.commit()
 
 
-def recent_public_keys():
+def recent_public_keys(cookies_out=None):
     """Cheap discovery across existing search keywords; exact checks remain authoritative.
 
     A seven-day overlapping discovery window finds delayed publications even when
@@ -175,7 +202,9 @@ def recent_public_keys():
     now = datetime.now(KST)
     with requests.Session() as session:
         session.headers.update({'User-Agent': UA})
-        session.get(BASE + '/', timeout=(2, 4)).raise_for_status()
+        read_g2b(session, 'get', BASE + '/', timeout=(2, 4))
+        if cookies_out is not None:
+            cookies_out.update(session.cookies)
         session.headers.update({'Menu-Info': json.dumps({'menuNo':'01522', 'menuCangVal':'PBOC006_01',
             'bsneClsfCd':'%EC%97%85130028','scrnNo':'02117'}), 'Referer': BASE + '/'})
         for keyword in ('환경영향', '전략환경', '소규모환경', '사후환경'):
@@ -184,7 +213,7 @@ def recent_public_keys():
                 prcmBsneSeCd='',frcpYn='Y',rsrvYn='Y',laseYn='Y',chkBsneAllYn='Y',
                 firstIndex='1',lastIndex='100',inqEnd='N',stepBarYn='',pbancKndCd='',
                 currentPage='1',recordCountPerPage='100')
-            response = session.post(BASE + LIST_PATH,json={'dlSrchOnbsRsltClsfListInM':params},timeout=(2,4))
+            response = read_g2b(session, 'post', BASE + LIST_PATH,json={'dlSrchOnbsRsltClsfListInM':params},timeout=(2,4))
             response.raise_for_status()
             data=response.json()
             if data.get('ErrorCode') != 0 or not isinstance(data.get('result',{}).get('onbsRsltClsfList'),list):
@@ -201,11 +230,13 @@ def run_openings(storage, notifier, topic, limit=8, budget=25):
         return False
     started = time.monotonic()
     now = time.time()
+    bootstrap_cookies = requests.cookies.RequestsCookieJar()
     try:
-        public_keys = recent_public_keys()
+        public_keys = recent_public_keys(cookies_out=bootstrap_cookies)
     except Exception as exc:
         print('[Opening] Discovery deferred; exact polling continues:',type(exc).__name__)
         public_keys = set()
+        bootstrap_cookies = None
     with storage._get_conn() as db:
         rows = [dict(r) for r in db.execute('''SELECT w.*,n.title,n.category,n.order_agency,n.close_date
             FROM opening_watch w JOIN notices n ON n.unique_id=w.notice_id
@@ -238,7 +269,9 @@ def run_openings(storage, notifier, topic, limit=8, budget=25):
             cached = json.loads(row['result']) if row['result'] else None
             if cached is not None and 'actual_opened_at' not in cached:
                 cached = None  # Enrich an old unsent cache with actual-time metadata.
-            return row, cached if cached is not None else check_result(row), None
+            return row, cached if cached is not None else check_result(row, cookies=bootstrap_cookies), None
+        except OpeningRequestError as exc:
+            return row, None, str(exc)
         except Exception as exc:
             return row, None, type(exc).__name__  # Never log request URLs/secrets.
     with ThreadPoolExecutor(max_workers=4) as pool:

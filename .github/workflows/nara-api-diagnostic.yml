@@ -62,10 +62,13 @@ jobs:
           from core.collector import NaraCollector
           collector = NaraCollector(service_key=key, enrich_budgets=False)
           print('Read-only collection count:',len(collector.fetch_all(days_back=2)))
+          cookies = requests.cookies.RequestsCookieJar()
+          failures = []
           try:
-              print('Opening discovery count:',len(opening.recent_public_keys()))
+              print('Opening discovery count:',len(opening.recent_public_keys(cookies_out=cookies)))
           except Exception as e:
               print('Opening discovery failed:',type(e).__name__)
+              failures.append('discovery')
           import sqlite3
           from concurrent.futures import ThreadPoolExecutor
           with sqlite3.connect('file:nara_notices.db?mode=ro', uri=True) as db:
@@ -73,11 +76,15 @@ jobs:
               watches=[dict(row) for row in db.execute('SELECT bid_no,bid_seq FROM opening_watch WHERE notified=0 AND suppressed=0 ORDER BY next_check LIMIT 8')]
           def inspect(watch):
               try:
-                  result=opening.check_result(watch)
+                  result=opening.check_result(watch, cookies=cookies)
                   print('Exact',watch['bid_no'],watch['bid_seq'],'public' if result else 'pending')
               except Exception as exc:
                   status=getattr(getattr(exc,'response',None),'status_code',None)
                   print('Exact failed',watch['bid_no'],type(exc).__name__,'status',status)
+                  failures.append(watch['bid_no'])
           with ThreadPoolExecutor(max_workers=4) as pool:
               list(pool.map(inspect,watches))
+          if failures:
+              raise RuntimeError('Read-only opening diagnostic failed; inspect safe stage/status logs')
+          print('Read-only diagnostic passed; no alerts sent and DB unchanged')
           PY
