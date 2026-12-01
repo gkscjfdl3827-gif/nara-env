@@ -1,0 +1,66 @@
+name: Nara API one-time diagnostic
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/nara-api-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests
+      - name: Read-only API diagnostics
+        env:
+          DATA_GO_KR_SERVICE_KEY: ${{ secrets.DATA_GO_KR_SERVICE_KEY }}
+        run: |
+          python - <<'PY'
+          import os, requests, json
+          from datetime import datetime, timedelta, timezone
+          key = os.environ.get('DATA_GO_KR_SERVICE_KEY','')
+          print('API key configured:', bool(key))
+          now = datetime.now(timezone(timedelta(hours=9)))
+          for version, base in [('legacy','http://apis.data.go.kr/1230000/ad/BidPublicInfoService'),('current','https://apis.data.go.kr/1230000/ad/BidPublicInfoService02')]:
+              for category in ['Servc','Cnstwk']:
+                  if not key:
+                      continue
+                  try:
+                      r = requests.get(base+'/getBidPblancListInfo'+category, params={'serviceKey':key,'pageNo':1,'numOfRows':1,'inqryDiv':'1','inqryBgnDt':(now-timedelta(days=2)).strftime('%Y%m%d%H%M'),'inqryEndDt':now.strftime('%Y%m%d%H%M'),'type':'json'},timeout=15)
+                      print(version, category, 'HTTP', r.status_code)
+                      try:
+                          d=r.json().get('response',{})
+                          h=d.get('header',{})
+                          code=str(h.get('resultCode','missing'))
+                          print('resultCode:',code if code.isalnum() and len(code)<12 else 'unknown','totalCount:',d.get('body',{}).get('totalCount','missing'))
+                      except (ValueError,AttributeError):
+                          import xml.etree.ElementTree as ET
+                          try:
+                              root=ET.fromstring(r.content)
+                              code=root.findtext('.//returnReasonCode') or root.findtext('.//resultCode') or 'missing'
+                              print('XML code:',code if code.isalnum() and len(code)<12 else 'unknown')
+                          except ET.ParseError:
+                              print('Non-JSON/XML response')
+                  except requests.RequestException as e:
+                      print(version,category,type(e).__name__)
+          from core import opening
+          original = requests.sessions.Session.request
+          def traced(self, method, url, *args, **kwargs):
+              try:
+                  r=original(self,method,url,*args,**kwargs)
+                  print('Opening',method,'HTTP',r.status_code)
+                  return r
+              except requests.RequestException as e:
+                  print('Opening',method,type(e).__name__)
+                  raise
+          requests.sessions.Session.request=traced
+          try:
+              print('Opening discovery count:',len(opening.recent_public_keys()))
+          except Exception as e:
+              print('Opening discovery failed:',type(e).__name__)
+          PY
