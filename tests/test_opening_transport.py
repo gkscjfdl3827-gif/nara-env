@@ -56,5 +56,17 @@ class OpeningTransportTests(unittest.TestCase):
         session.get.assert_not_called()
         self.assertEqual(session.cookies.get('session'),'seed')
 
+    def test_preflight_failure_stops_before_any_db_or_notification(self):
+        from scripts.check_g2b_connection import check_connection
+        session=Mock();session.headers={}
+        session.get.side_effect=requests.ConnectTimeout()
+        context=Mock(__enter__=Mock(return_value=session),__exit__=Mock(return_value=False))
+        with patch('scripts.check_g2b_connection.requests.Session',return_value=context), \
+             patch('core.opening.time.sleep'),self.assertRaises(OpeningRequestError):
+            check_connection()
+        self.assertEqual(session.get.call_count,3)
+        session.post.assert_not_called()
+        self.assertEqual(session.get.call_args.kwargs['timeout'],(2,3))
+
 
 if __name__=='__main__':unittest.main()

@@ -31,6 +31,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install requests
 
+      - name: 나라장터 연결 상태 확인
+        run: python scripts/check_g2b_connection.py
+
       - name: 나라장터 공고 수집 및 스마트폰 알림 발송
         env:
           PYTHONUNBUFFERED: '1'
