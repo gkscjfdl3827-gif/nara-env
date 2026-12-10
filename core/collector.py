@@ -135,7 +135,7 @@ class NaraCollector:
         from_dt = (today - timedelta(days=days_back)).strftime('%Y%m%d')
         to_dt = today.strftime('%Y%m%d')
 
-        keywords = ['환경영향', '전략환경', '소규모환경', '사후환경']
+        keywords = ['환경영향', '전략환경', '소규모환경', '사후환경', '기후변화']
         stage_targets = [
             ('DC', '계약요청'),
             ('BD', '사전규격'),
@@ -302,7 +302,7 @@ class NaraCollector:
             from_dt = (today - timedelta(days=days_back)).strftime('%Y%m%d')
             to_dt = today.strftime('%Y%m%d')
 
-            keywords = ['환경영향평가', '전략환경', '소규모환경', '사후환경']
+            keywords = ['환경영향평가', '전략환경', '소규모환경', '사후환경', '기후변화']
             notices: List[BidNotice] = []
             seen_uids = set()
 
