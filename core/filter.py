@@ -2,7 +2,7 @@ import re
 from typing import List, Dict, Tuple, Optional
 from .models import BidNotice
 
-# 사용자가 지정한 4대 핵심 환경영향평가 카테고리 및 세부 매칭 키워드
+# 사용자가 지정한 5대 핵심 환경영향평가 카테고리 및 세부 매칭 키워드
 DEFAULT_TARGET_CATEGORIES = {
     "전략환경영향평가": [
         "전략환경영향평가", "전략환경", "전략평가", "전력환경영향평가", "전력환경"
@@ -12,6 +12,9 @@ DEFAULT_TARGET_CATEGORIES = {
     ],
     "사후환경영향조사": [
         "사후환경영향조사", "사후환경영향평가", "사후환경조사", "사후환경"
+    ],
+    "기후변화영향평가": [
+        "기후변화영향평가", "기후변화 영향평가", "기후변화 영향 평가"
     ],
     "환경영향평가": [
         "환경영향평가", "환경영향조사", "환경영향검토"
@@ -23,6 +26,7 @@ DEFAULT_TARGET_KEYWORDS = [
     "전략환경영향평가", "전력환경영향평가", "전략환경", "전력환경", "전략평가",
     "소규모환경영향평가", "소규모환경", "소규모평가",
     "사후환경영향조사", "사후환경영향평가", "사후환경조사", "사후환경",
+    "기후변화영향평가", "기후변화 영향평가", "기후변화 영향 평가",
     "환경영향평가", "환경영향조사", "환경영향검토"
 ]
 
@@ -37,10 +41,11 @@ DEFAULT_EXCLUDE_KEYWORDS = [
 
 class EnvironmentalFilter:
     """
-    환경영향평가 4대 분야 전문 필터링 엔진
+    환경영향평가 5대 분야 전문 필터링 엔진
     - 전략환경영향평가
     - 소규모환경영향평가
     - 사후환경영향조사
+    - 기후변화영향평가
     - 환경영향평가
     """
 
@@ -56,7 +61,7 @@ class EnvironmentalFilter:
 
     def evaluate(self, notice: BidNotice) -> Tuple[bool, List[str], str]:
         """
-        공고명(title), 발주처 등을 검토하여 사용자가 원하는 4대 환경영향평가 공고인지 정밀 판별합니다.
+        공고명(title), 발주처 등을 검토하여 사용자가 원하는 5대 환경영향평가 공고인지 정밀 판별합니다.
         """
         # 1. 제외 키워드 검사 (공고명 기준: '해양환경', '종량제봉투' 등 비대상 과업/품목 즉시 배제)
         title_normalized = re.sub(r'\s+', '', notice.title).lower()
@@ -78,7 +83,7 @@ class EnvironmentalFilter:
         if not matched:
             return False, [], ""
 
-        # 3. 4대 카테고리 정밀 분류 (특화 키워드 우선)
+        # 3. 5대 카테고리 정밀 분류 (특화 키워드 우선)
         best_category = "환경영향평가"
         if any(k in matched for k in self.category_map["전략환경영향평가"]):
             best_category = "전략환경영향평가"
@@ -86,6 +91,8 @@ class EnvironmentalFilter:
             best_category = "소규모환경영향평가"
         elif any(k in matched for k in self.category_map["사후환경영향조사"]):
             best_category = "사후환경영향조사"
+        elif any(k in matched for k in self.category_map.get("기후변화영향평가", [])):
+            best_category = "기후변화영향평가"
         elif any(k in matched for k in self.category_map["환경영향평가"]):
             best_category = "환경영향평가"
 
