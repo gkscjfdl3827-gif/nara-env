@@ -1,0 +1,73 @@
+name: Environmental Assessment News Briefing
+on:
+  schedule:
+    - cron: '0 0 * * 1,4' # Mon/Thu 09:00 KST (best effort)
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Collect and preview only (no alerts or state writes)'
+        type: boolean
+        default: true
+permissions:
+  contents: write
+concurrency:
+  group: env-news-briefing
+  cancel-in-progress: false
+jobs:
+  briefing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      ENV_NEWS_NTFY_TOPIC: ${{ secrets.ENV_NEWS_NTFY_TOPIC }}
+      LAW_API_OC: ${{ secrets.LAW_API_OC }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install requests
+      - name: Test independent news monitor
+        run: python -m unittest discover -s tests -p test_env_news.py -v
+      - name: Restore independent news state
+        run: |
+          set +e
+          git ls-remote --exit-code --heads origin env-news-state >/dev/null
+          status=$?
+          set -e
+          if [ "$status" = 0 ]; then
+            git fetch --no-tags origin refs/heads/env-news-state
+            git show FETCH_HEAD:env_news.db > env_news.db
+            git rev-parse FETCH_HEAD > .env-news-parent
+          elif [ "$status" != 2 ]; then
+            exit "$status"
+          fi
+      - name: Collect briefing
+        run: |
+          if [ "$DRY_RUN" = true ] || [ -z "$ENV_NEWS_NTFY_TOPIC" ] || [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "Preview mode (manual, non-main branch or topic not configured)"
+            python env_news.py --dry-run
+          else
+            python env_news.py
+          fi
+      - name: Publish state to dedicated branch (never main)
+        if: ${{ success() && github.ref == 'refs/heads/main' && env.DRY_RUN != 'true' && env.ENV_NEWS_NTFY_TOPIC != '' }}
+        run: |
+          git config user.name env-news-bot
+          git config user.email bot@github.com
+          blob=$(git hash-object -w env_news.db)
+          tree=$(printf '100644 blob %s\tenv_news.db\n' "$blob" | git mktree)
+          if [ -f .env-news-parent ]; then
+            commit=$(git commit-tree "$tree" -p "$(cat .env-news-parent)" -m "Save environment news state [skip ci]")
+          else
+            commit=$(git commit-tree "$tree" -m "Initialize environment news state [skip ci]")
+          fi
+          git push origin "$commit:refs/heads/env-news-state"
+      - name: Retain state on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: env-news-state-${{ github.run_id }}
+          path: env_news.db
+          if-no-files-found: ignore
+          retention-days: 7
