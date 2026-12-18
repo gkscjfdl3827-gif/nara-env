@@ -6,7 +6,18 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from unittest.mock import patch
+
+
+def g2b_unreachable():
+    marker = Path(__file__).resolve().parent / '.g2b_unreachable'
+    if not marker.exists():
+        return False
+    if time.time() - marker.stat().st_mtime > 600:
+        marker.unlink(missing_ok=True)  # stale marker from an old local run
+        return False
+    return True
 
 
 def run(source, dry_run=False):
@@ -23,6 +34,9 @@ def run(source, dry_run=False):
                             '--source', source], cwd=tmp, env=env, check=True)
         return
     if source == 'nara':
+        if g2b_unreachable():
+            print('[Skip] G2B unreachable from this runner; next dispatch retries')
+            return
         from cloud_run import run_cloud_check
         from core.notifier import MultiChannelNotifier
         if os.environ.get('MONITOR_NO_SEND') == '1':
