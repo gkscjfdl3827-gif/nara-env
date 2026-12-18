@@ -1,0 +1,4 @@
+.g2b_unreachable
+config.json
+__pycache__/
+*.pyc

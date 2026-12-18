@@ -22,6 +22,11 @@ def blob(ref, path):
 
 
 def persist(source):
+    marker = Path('.g2b_unreachable')
+    if source == 'nara' and marker.exists():
+        marker.unlink(missing_ok=True)
+        print('Skipped run (G2B unreachable); state not published')
+        return
     paths = [p for p in OWNED[source] if Path(p).exists()]
     for path in paths:
         with sqlite3.connect(path) as db:
