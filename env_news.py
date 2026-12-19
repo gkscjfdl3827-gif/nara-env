@@ -179,6 +179,13 @@ def main():
     db.execute("DELETE FROM seen WHERE sent < ?",((now-dt.timedelta(days=60)).isoformat(),))
     seen={k:json.loads(v) for k,v in db.execute("SELECT key,item FROM seen")}
     cursors=dict(db.execute("SELECT name,stamp FROM cursors"))
+    if os.environ.get("GITHUB_EVENT_NAME")=="schedule" and cursors:
+        # A fallback schedule later the same day must not send a second briefing.
+        latest=max(dt.datetime.fromisoformat(v) for v in cursors.values())
+        if latest.date()==now.date():
+            print(f"Already briefed today at {latest.isoformat()}; skipping fallback schedule")
+            db.close()
+            return
     def since(name):
         # Two-day overlap handles delayed indexing; retain failed feed's own cursor.
         return max(now-dt.timedelta(days=28),dt.datetime.fromisoformat(cursors[name])-dt.timedelta(days=2)) if name in cursors else now-dt.timedelta(days=4)
