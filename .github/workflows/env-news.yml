@@ -1,7 +1,5 @@
 name: Environmental Assessment News Briefing
 on:
-  schedule:
-    - cron: '30 0 * * 1-5' # Mon-Fri 09:30 KST (best effort)
   workflow_dispatch:
     inputs:
       dry_run:
